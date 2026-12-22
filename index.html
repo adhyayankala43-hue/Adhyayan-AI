@@ -425,11 +425,18 @@ a:hover { text-decoration: underline; }
   background: var(--bg);
   z-index: 20;
 }
-.topbar-left, .topbar-right {
+.topbar-left {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1;
+}
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* Model Picker Trigger */
@@ -2890,7 +2897,9 @@ function buildMessagesPayload(chat, upToIdx, webSources = []) {
   slice.forEach((m, i) => {
     const activeVer = m.role === 'assistant' ? (m.versions?.[m.versionIdx || 0] || { content: m.content }) : m;
     if (m.role === 'assistant') {
-      messages.push({ role: 'assistant', content: activeVer.content || '' });
+      // Skip errored or empty assistant turns so APIs (Puter, OpenAI, Pollinations) never reject empty content
+      if (m.error || !activeVer.content || !String(activeVer.content).trim()) return;
+      messages.push({ role: 'assistant', content: String(activeVer.content) });
     } else {
       let textContent = m.content || '';
       // Inject attached text files
@@ -2907,7 +2916,7 @@ function buildMessagesPayload(chat, upToIdx, webSources = []) {
         const parts = [{ type: 'text', text: textContent || 'Analyze the attached image(s).' }];
         imgs.forEach(img => parts.push({ type: 'image_url', image_url: { url: img.dataUrl } }));
         messages.push({ role: 'user', content: parts });
-      } else {
+      } else if (textContent.trim()) {
         messages.push({ role: 'user', content: textContent });
       }
     }
@@ -2936,10 +2945,15 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
     if (!window.puter?.ai?.chat) {
       throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or use Instant Free AI.');
     }
-    const cleanMsgs = messages.map(m => ({
-      role: m.role,
-      content: Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : String(m.content ?? '')
-    }));
+    const cleanMsgs = messages
+      .map(m => ({
+        role: m.role,
+        content: Array.isArray(m.content)
+          ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n').trim()
+          : String(m.content ?? '').trim()
+      }))
+      .filter(m => m.content.length > 0);
+    if (!cleanMsgs.length) throw new Error('Please type a message first.');
     const puterModel = mapModelToPuter(model?.id);
     const resp = await window.puter.ai.chat(cleanMsgs, { model: puterModel, stream: true });
     let acc = '';
@@ -2964,10 +2978,15 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
 
   // Instant Free AI (Pollinations anonymous CORS endpoint — works from file:// with zero key!)
   if (state.settings.provider === 'pollinations') {
-    const cleanMsgs = messages.map(m => ({
-      role: m.role,
-      content: Array.isArray(m.content) ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n') : String(m.content ?? '')
-    }));
+    const cleanMsgs = messages
+      .map(m => ({
+        role: m.role,
+        content: Array.isArray(m.content)
+          ? m.content.filter(p => p.type === 'text').map(p => p.text).join('\n').trim()
+          : String(m.content ?? '').trim()
+      }))
+      .filter(m => m.content.length > 0);
+    if (!cleanMsgs.length) throw new Error('Please type a message first.');
     const res = await fetch(baseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3270,14 +3289,18 @@ async function sendMessage(overrideText = null, regenerateAtIdx = null) {
         if (voiceLiveActive) startVoiceLiveListen();
       });
     }
+  // Surface any Puter/provider error cleanly (including plain object errors from Puter SDK)
   } catch (err) {
-    if (err.name === 'AbortError') {
+    if (err?.name === 'AbortError') {
       toast('Generation stopped');
     } else {
-      const isCorsLike = /failed to fetch|networkerror|load failed/i.test(err.message);
+      const errMsg = typeof err === 'string'
+        ? err
+        : (err?.message || err?.error?.message || (err ? JSON.stringify(err) : 'Unknown error'));
+      const isCorsLike = /failed to fetch|networkerror|load failed/i.test(errMsg);
       assistantMsg.error = {
-        message: err.message,
-        status: err.status,
+        message: errMsg,
+        status: err?.status,
         isCorsLike
       };
       if (voiceLiveActive) {
