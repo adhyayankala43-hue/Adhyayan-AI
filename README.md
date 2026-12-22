@@ -2,7 +2,7 @@
   <img src="./adhyayan-ai-logo.png" width="128" height="128" alt="Adhyayan AI Logo" />
 </p>
 
-<h1 align="center">Adhyayan AI</h1>
+<h1 align="center">Adhyayan AI (Pvt. GPT Model)</h1>
 
 <p align="center">
   A single-file AI workspace inspired by ChatGPT & Gemini — built for OpenCode Zen free models and zero-setup browser deployment.
