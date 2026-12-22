@@ -2009,24 +2009,24 @@ a:hover { text-decoration: underline; }
 'use strict';
 
 /* ==================== CONSTANTS & BUILT-IN DATA ==================== */
-const STORAGE_KEY = 'zenai_studio_v4';
+const STORAGE_KEY = 'zenai_studio_v5';
 const OPENCODE_MODELS_URL = 'https://opencode.ai/zen/v1/models';
 const IS_LOCAL_HOST = ['localhost', '127.0.0.1', '[::1]', ''].includes(location.hostname);
 
 const PRESET_PROVIDERS = [
   {
-    id: 'pollinations',
-    name: 'Instant Free AI',
-    sub: 'All Devices · Zero Login',
-    baseUrl: 'https://text.pollinations.ai/openai',
-    note: 'Works LIVE on ANY device (PC, phone, tablet, Netlify HTTPS, file://) with NO API key and NO login! Uses Pollinations free tier (CORS *). Anonymous limit: ~1 reply per 45s per network.'
-  },
-  {
     id: 'puter',
     name: 'Puter Cloud AI',
-    sub: 'All Devices · Streaming',
+    sub: 'Recommended · All Devices',
     baseUrl: 'https://js.puter.com/v2/',
-    note: 'Works LIVE on ANY device & Netlify HTTPS with true token-by-token streaming, GPT/Gemini/DeepSeek models, and NO 45s cooldown! Zero API keys needed (prompts a quick Puter sign-in once per device).'
+    note: 'Works LIVE on ANY device & GitHub Pages / Netlify HTTPS with true token-by-token streaming, NO API keys, and NO 45s cooldown! First message prompts a quick free Puter sign-in once per device.'
+  },
+  {
+    id: 'pollinations',
+    name: 'Instant Free AI',
+    sub: 'Pollinations · Experimental',
+    baseUrl: 'https://text.pollinations.ai/openai',
+    note: 'Anonymous free endpoint (CORS *). Has a 45s cooldown per network and may occasionally return HTTP 400 when Pollinations rotates backend aliases. Prefer Puter Cloud AI for reliable chats.'
   },
   {
     id: 'opencode-bridge',
@@ -2420,10 +2420,10 @@ const defaultState = () => ({
   webSearch: false,
   deepThink: false,
   settings: {
-    provider: 'pollinations',
-    baseUrl: 'https://text.pollinations.ai/openai',
+    provider: 'puter',
+    baseUrl: 'https://js.puter.com/v2/',
     apiKey: '',
-    demoMode: false, // LIVE working model out of the box!
+    demoMode: false, // LIVE working model out of the box on ALL devices!
     useLegacyZen: false,
     stream: true,
     temperature: 0.7,
@@ -2471,8 +2471,8 @@ function loadState() {
         || merged.settings.provider === 'opencode-zen'
         || /127\.0\.0\.1|localhost/.test(b);
       if (isLocalTarget) {
-        merged.settings.provider = 'pollinations';
-        merged.settings.baseUrl = 'https://text.pollinations.ai/openai';
+        merged.settings.provider = 'puter';
+        merged.settings.baseUrl = 'https://js.puter.com/v2/';
         merged.settings.demoMode = false;
       }
     }
@@ -2933,17 +2933,16 @@ function getEffectiveBaseUrl() {
 
 function mapModelToPuter(modelId) {
   const id = (modelId || '').toLowerCase();
-  if (id.includes('deepseek')) return 'deepseek-chat';
-  if (id.includes('nemotron')) return 'gpt-4o-mini';
-  if (id.includes('mimo') || id.includes('hy4')) return 'gpt-4o-mini';
-  return 'gpt-4o-mini';
+  if (id.includes('deepseek')) return 'deepseek/deepseek-chat';
+  // Return empty string to let Puter automatically use its live default model
+  return '';
 }
 
 async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }) {
-  // Puter Cloud AI — works LIVE on ANY device & HTTPS hosts (Netlify) with streaming & zero API keys!
+  // Puter Cloud AI — works LIVE on ANY device & HTTPS hosts (GitHub Pages / Netlify) with streaming & zero API keys!
   if (state.settings.provider === 'puter') {
     if (!window.puter?.ai?.chat) {
-      throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or use Instant Free AI.');
+      throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
     }
     const cleanMsgs = messages
       .map(m => ({
@@ -2955,7 +2954,19 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
       .filter(m => m.content.length > 0);
     if (!cleanMsgs.length) throw new Error('Please type a message first.');
     const puterModel = mapModelToPuter(model?.id);
-    const resp = await window.puter.ai.chat(cleanMsgs, { model: puterModel, stream: true });
+    const opts = { stream: true };
+    if (puterModel) opts.model = puterModel;
+    let resp;
+    try {
+      resp = await window.puter.ai.chat(cleanMsgs, opts);
+    } catch (firstErr) {
+      const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
+      if (opts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
+        resp = await window.puter.ai.chat(cleanMsgs, { stream: true });
+      } else {
+        throw firstErr;
+      }
+    }
     let acc = '';
     if (resp && typeof resp[Symbol.asyncIterator] === 'function') {
       for await (const part of resp) {
@@ -3621,11 +3632,13 @@ function renderMessages() {
           <div style="font-size:12.2px;color:var(--text-secondary)">
             ${state.settings.provider === 'pollinations' && m.error.status === 402
               ? 'Pollinations anonymous free tier allows ~1 reply every 45 seconds per network. Switch to <strong>Puter Cloud AI</strong> for unlimited streaming on all devices!'
-              : (state.settings.provider === 'opencode-bridge' || state.settings.provider === 'opencode-zen' || m.error.isCorsLike
-                ? (!IS_LOCAL_HOST
-                  ? 'Local bridges and direct OpenCode Zen endpoints cannot be reached from phones or public HTTPS sites like Netlify. Switch to <strong>Instant Free AI</strong> or <strong>Puter Cloud AI</strong> below!'
-                  : 'Could not reach the local OpenCode bridge or API endpoint. Make sure <code>node start-zenai.mjs</code> is running, or switch to <strong>Instant Free AI</strong> / <strong>Puter Cloud AI</strong>.')
-                : 'Check your network connection, or try switching providers below.')}
+              : (state.settings.provider === 'pollinations' && m.error.status === 400
+                ? 'Pollinations’ anonymous backend is currently rejecting its default model alias (<code>openai/gpt-6-luna:classic</code>). Click <strong>Use Puter Cloud AI</strong> below for reliable live replies on all devices!'
+                : (state.settings.provider === 'opencode-bridge' || state.settings.provider === 'opencode-zen' || m.error.isCorsLike
+                  ? (!IS_LOCAL_HOST
+                    ? 'Local bridges and direct OpenCode Zen endpoints cannot be reached from phones or public HTTPS sites like GitHub Pages / Netlify. Switch to <strong>Puter Cloud AI</strong> below!'
+                    : 'Could not reach the local OpenCode bridge or API endpoint. Make sure <code>node start-zenai.mjs</code> is running, or switch to <strong>Puter Cloud AI</strong>.')
+                  : 'Check your network connection, or try switching providers below.'))}
           </div>
           <div class="msg-error-actions">
             <button class="btn sm primary" data-mact="use-puter">Use Puter Cloud AI</button>
