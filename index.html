@@ -1725,6 +1725,60 @@ a:hover { text-decoration: underline; }
 .toast.ok { border-color: rgba(16,185,129,0.5); }
 .toast.err { border-color: rgba(239,68,68,0.5); }
 
+/* Generated image card */
+.gen-img-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 480px;
+}
+.gen-img-wrap {
+  position: relative;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  min-height: 180px;
+  display: grid;
+  place-items: center;
+}
+.gen-img-wrap img {
+  width: 100%;
+  height: auto;
+  display: block;
+  cursor: zoom-in;
+}
+.gen-img-loading {
+  padding: 40px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.gen-img-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.style-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.style-chip {
+  font-size: 12px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  transition: all var(--transition);
+}
+.style-chip:hover { color: var(--text); border-color: var(--border-strong); }
+.style-chip.active { background: var(--primary-soft); color: var(--secondary); border-color: rgba(124,58,237,0.45); }
+
 /* Mobile backdrop */
 .sidebar-backdrop {
   display: none;
@@ -1934,6 +1988,10 @@ a:hover { text-decoration: underline; }
                   <button class="tool-toggle" id="btnDeepThink" title="Toggle Deep Thinking / Reasoning trace">
                     <span class="icon" id="icBrain"></span>
                     <span class="hide-sm">Think</span>
+                  </button>
+                  <button class="tool-toggle" id="btnGenImage" title="Generate AI image (Puter txt2img · /image)">
+                    <span class="icon" id="icImage"></span>
+                    <span class="hide-sm">Image</span>
                   </button>
                   <button class="tool-toggle" id="btnEnhancePrompt" title="Enhance prompt with better structure">
                     <span class="icon" id="icWand"></span>
@@ -2220,6 +2278,7 @@ const DEFAULT_PROMPTS = [
 ];
 
 const SLASH_COMMANDS = [
+  { cmd: '/image', desc: 'Generate an AI image (Puter txt2img)', insert: '/image ' },
   { cmd: '/code', desc: 'Switch to Code & Build mode', run: () => setMode('code') },
   { cmd: '/think', desc: 'Enable Deep Think reasoning mode', run: () => { setMode('think'); state.deepThink = true; syncComposerToggles(); } },
   { cmd: '/research', desc: 'Switch to Deep Research mode', run: () => setMode('research') },
@@ -2373,6 +2432,7 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
   bookmark: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
   file: '<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   play: '<polygon points="5 3 19 12 5 21 5 3"/>'
 };
 const adhyayanLogo = (tag = 'm', animated = false) => `<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -3197,6 +3257,21 @@ async function sendMessage(overrideText = null, regenerateAtIdx = null) {
   const text = (overrideText !== null ? overrideText : input.value).trim();
   if (regenerateAtIdx === null && !text && pendingAttachments.length === 0) return;
 
+  // Support `/image <prompt>` directly in the composer!
+  if (regenerateAtIdx === null && /^\/image(\s+|$)/i.test(text)) {
+    const imgPrompt = text.replace(/^\/image\s*/i, '').trim();
+    if (overrideText === null) {
+      input.value = '';
+      autoResizeInput();
+    }
+    if (!imgPrompt) {
+      openImageGenModal('');
+    } else {
+      generateImageInChat(imgPrompt, { aspect_ratio: '1:1', model: '' });
+    }
+    return;
+  }
+
   let chat = getActiveChat();
   if (!chat) {
     chat = createNewChat(false);
@@ -3692,6 +3767,23 @@ function renderMessages() {
           </div>
         </div>` : '';
 
+      const genImgHtml = m.genImage ? `
+        <div class="gen-img-card">
+          <div class="gen-img-wrap">
+            ${m.genImage.loading
+              ? `<div class="gen-img-loading"><div class="typing-dots"><span></span><span></span><span></span></div><span>Generating image with ${escHtml(m.genImage.modelLabel || 'Puter AI')}…</span></div>`
+              : (m.genImage.src
+                ? `<img src="${escHtml(m.genImage.src)}" alt="${escHtml(m.genImage.prompt)}" class="msg-att-img" style="max-width:100%;max-height:none;border:none;border-radius:0" data-zoom="${escHtml(m.genImage.src)}">`
+                : '')}
+          </div>
+          ${!m.genImage.loading && m.genImage.src ? `
+            <div style="font-size:12px;color:var(--text-secondary)">${escHtml(m.genImage.prompt)}${m.genImage.aspect ? ` · <strong>${escHtml(m.genImage.aspect)}</strong>` : ''}</div>
+            <div class="gen-img-actions">
+              <button class="btn sm primary" data-mact="dl-gen-img" data-idx="${idx}">${svg('download',12)} Download PNG</button>
+              <button class="btn sm" data-mact="regen-img" data-idx="${idx}">${svg('refresh',12)} Regenerate</button>
+            </div>` : ''}
+        </div>` : '';
+
       html += `
       <div class="msg assistant" data-msg-id="${m.id}">
         <div class="msg-avatar" aria-hidden="true">${adhyayanLogo('msg_' + idx)}</div>
@@ -3710,7 +3802,7 @@ function renderMessages() {
               </button>
               <div class="think-content">${escHtml(ver.think || '')}</div>
             </div>
-            ${errorHtml || `<div class="md-body ${streaming ? 'stream-cursor' : ''}">${ver.content ? renderMarkdown(ver.content, m.id) : (streaming ? '<div class="typing-dots"><span></span><span></span><span></span></div>' : '')}</div>`}
+            ${errorHtml || (m.genImage ? genImgHtml : `<div class="md-body ${streaming ? 'stream-cursor' : ''}">${ver.content ? renderMarkdown(ver.content, m.id) : (streaming ? '<div class="typing-dots"><span></span><span></span><span></span></div>' : '')}</div>`)}
           </div>
           <div class="msg-actions">
             ${totalV > 1 ? `<span class="branch-nav">
@@ -3875,6 +3967,19 @@ function bindMessageEvents(root) {
       if (!chat) return;
       const m = chat.messages[idx];
       if (!m) return;
+
+      if (act === 'dl-gen-img' && m.genImage?.src) {
+        const a = document.createElement('a');
+        a.href = m.genImage.src;
+        a.download = `adhyayan-ai-${slugify(m.genImage.prompt)}.png`;
+        a.click();
+        toast('Downloading image…', 'ok');
+        return;
+      }
+      if (act === 'regen-img' && m.genImage) {
+        generateImageInChat(m.genImage.prompt, { aspect_ratio: m.genImage.aspect || '1:1', model: m.genImage.model || '' });
+        return;
+      }
 
       if (act === 'copy') {
         const text = m.role === 'assistant' ? (m.versions?.[m.versionIdx || 0]?.content || m.content) : m.content;
@@ -4643,6 +4748,7 @@ function openExportModal() {
 function openCommandPalette() {
   const actions = [
     { icon: 'plus', label: 'New Chat', kbd: 'Ctrl+Shift+O', run: () => createNewChat() },
+    { icon: 'image', label: 'Generate AI Image (/image)', run: () => openImageGenModal() },
     { icon: 'eyeOff', label: 'Toggle Temporary / Incognito Chat', run: () => toggleTempChat() },
     { icon: 'cpu', label: 'Browse OpenCode Zen Free Models', run: () => openModelsModal() },
     { icon: 'refresh', label: 'Refresh Live Free Models Catalog', run: () => refreshOpenCodeModels(false) },
@@ -4741,7 +4847,7 @@ function hydrateIcons() {
     icSearch: 'search', icGems: 'gem', icPrompts: 'book', icMemory: 'brain', icCatalog: 'cpu',
     btnExportMenu: 'download', btnOpenSettings: 'settings', btnTopSettings: 'settings',
     icModelChev: 'chevDown', icCmd: 'command', icCanvas: 'layout', icCanvasHead: 'layout',
-    icAttach: 'paperclip', icGlobe: 'globe', icBrain: 'brain', icWand: 'wand',
+    icAttach: 'paperclip', icGlobe: 'globe', icBrain: 'brain', icImage: 'image', icWand: 'wand',
     btnMic: 'mic', icWave: 'wave', btnCanvasCopy: 'copy', btnCanvasDownload: 'download',
     btnCanvasFullscreen: 'maximize', btnCanvasClose: 'x'
   };
@@ -4848,6 +4954,7 @@ function bindEvents() {
   $('#fileInput').addEventListener('change', e => { handleFiles([...e.target.files]); e.target.value = ''; });
   $('#btnWebSearch').addEventListener('click', () => { state.webSearch = !state.webSearch; syncComposerToggles(); toast(`Web Search ${state.webSearch?'ON (Wikipedia live)':'OFF'}`); });
   $('#btnDeepThink').addEventListener('click', () => { state.deepThink = !state.deepThink; syncComposerToggles(); });
+  $('#btnGenImage').addEventListener('click', () => openImageGenModal($('#promptInput').value.trim()));
   $('#btnEnhancePrompt').addEventListener('click', () => {
     const v = input.value.trim();
     if (!v) return toast('Type a rough prompt first to enhance it');
@@ -4927,6 +5034,173 @@ function updateSlashMenu() {
     if (cmd.run) { input.value = ''; autoResizeInput(); cmd.run(); }
     else if (cmd.insert) { input.value = cmd.insert; autoResizeInput(); input.focus(); }
   }));
+}
+
+/* ==================== AI IMAGE GENERATION (PUTER TXT2IMG) ==================== */
+const IMAGE_MODELS = [
+  { id: '', label: 'Auto Default (Recommended)' },
+  { id: 'gpt-image-2.6-flare', label: 'GPT Image (gpt-image-2.6-flare)' },
+  { id: 'black-forest-labs/FLUX.2-pro', label: 'FLUX.2 Pro' },
+  { id: 'stabilityai/stable-diffusion-3.5-large', label: 'Stable Diffusion 3.5' }
+];
+const IMAGE_STYLES = [
+  { label: 'Photorealistic', suffix: ', photorealistic, sharp focus, cinematic natural lighting, 8k detail' },
+  { label: 'Digital Art', suffix: ', vibrant digital illustration, detailed concept art, crisp composition' },
+  { label: 'Anime', suffix: ', high-quality anime illustration, expressive lighting, crisp line art' },
+  { label: '3D Render', suffix: ', 3D octane render, soft studio lighting, smooth materials, depth of field' },
+  { label: 'Minimal Vector', suffix: ', clean minimalist vector art, flat geometric shapes, modern palette' },
+  { label: 'Cyberpunk', suffix: ', futuristic cyberpunk neon aesthetic, atmospheric rain reflections, moody glow' }
+];
+
+function openImageGenModal(prefill = '') {
+  let selectedStyle = '';
+  openModal(`
+    <div class="modal-head">
+      <div class="modal-title">${svg('image', 18)} Generate AI Image</div>
+      <button class="icon-btn" data-close>${svg('x')}</button>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label class="label" for="imgGenPrompt">Describe your image</label>
+        <textarea class="textarea" id="imgGenPrompt" rows="3" placeholder="e.g. A glowing futuristic library floating above clouds at sunset...">${escHtml(prefill)}</textarea>
+      </div>
+      <div class="field">
+        <span class="label">Style preset (optional)</span>
+        <div class="style-chips" id="imgStyleChips">
+          ${IMAGE_STYLES.map((st, i) => `<button type="button" class="style-chip" data-si="${i}">${escHtml(st.label)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label class="label" for="imgGenAspect">Aspect Ratio</label>
+          <select class="select" id="imgGenAspect">
+            <option value="1:1" selected>1:1 Square</option>
+            <option value="16:9">16:9 Landscape</option>
+            <option value="9:16">9:16 Portrait / Story</option>
+            <option value="4:3">4:3 Classic</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="label" for="imgGenModel">Model (Puter.js)</label>
+          <select class="select" id="imgGenModel">
+            ${IMAGE_MODELS.map(m => `<option value="${escHtml(m.id)}">${escHtml(m.label)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="hint">Powered by <strong>Puter.js</strong> (<code>puter.ai.txt2img</code>) — works on GitHub Pages, Netlify, phones, and PCs with zero API key. First use prompts a quick one-time free Puter sign-in. Tip: type <code>/image your prompt</code> directly in chat!</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>Cancel</button>
+      <button class="btn primary" id="btnStartImgGen">${svg('sparkles', 14)} Generate Image</button>
+    </div>
+  `, 'compact');
+
+  $$('#imgStyleChips .style-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = +btn.dataset.si;
+      const already = btn.classList.contains('active');
+      $$('#imgStyleChips .style-chip').forEach(x => x.classList.remove('active'));
+      if (!already) {
+        btn.classList.add('active');
+        selectedStyle = IMAGE_STYLES[idx].suffix;
+      } else {
+        selectedStyle = '';
+      }
+    });
+  });
+
+  $('#imgGenPrompt')?.focus();
+  $('#btnStartImgGen')?.addEventListener('click', () => {
+    const basePrompt = $('#imgGenPrompt').value.trim();
+    if (!basePrompt) { toast('Please describe the image first', 'err'); return; }
+    const aspect = $('#imgGenAspect').value;
+    const model = $('#imgGenModel').value;
+    const fullPrompt = basePrompt + selectedStyle;
+    closeModal();
+    $('#promptInput').value = '';
+    autoResizeInput();
+    generateImageInChat(fullPrompt, { aspect_ratio: aspect, model });
+  });
+}
+
+async function generateImageInChat(promptText, opts = {}) {
+  let chat = getActiveChat();
+  if (!chat) chat = createNewChat(false);
+
+  const userMsg = { id: uid('u'), role: 'user', content: `/image ${promptText}`, attachments: [], ts: Date.now() };
+  chat.messages.push(userMsg);
+  if (chat.title === 'New Chat') chat.title = `Image: ${promptText.slice(0, 36)}`;
+
+  const modelObj = IMAGE_MODELS.find(m => m.id === (opts.model || '')) || IMAGE_MODELS[0];
+  const assistantMsg = {
+    id: uid('a'),
+    role: 'assistant',
+    modelId: opts.model || 'puter-txt2img',
+    modelName: modelObj.label,
+    content: '',
+    versions: [{ content: '', modelId: opts.model || 'puter-txt2img', ts: Date.now() }],
+    versionIdx: 0,
+    genImage: {
+      loading: true,
+      prompt: promptText,
+      aspect: opts.aspect_ratio || '1:1',
+      model: opts.model || '',
+      modelLabel: modelObj.label,
+      src: ''
+    },
+    ts: Date.now()
+  };
+  chat.messages.push(assistantMsg);
+  chat.updatedAt = Date.now();
+  renderSidebar();
+  renderMessages();
+  scrollToBottom(true);
+
+  const t0 = performance.now();
+  try {
+    if (!window.puter?.ai?.txt2img) {
+      throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
+    }
+    const callOpts = {};
+    if (opts.model) callOpts.model = opts.model;
+    if (opts.aspect_ratio) callOpts.aspect_ratio = opts.aspect_ratio;
+
+    let imgEl;
+    try {
+      imgEl = await window.puter.ai.txt2img(promptText, Object.keys(callOpts).length ? callOpts : undefined);
+    } catch (firstErr) {
+      const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
+      if (callOpts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
+        const fallbackOpts = opts.aspect_ratio ? { aspect_ratio: opts.aspect_ratio } : undefined;
+        imgEl = await window.puter.ai.txt2img(promptText, fallbackOpts);
+      } else {
+        throw firstErr;
+      }
+    }
+
+    const src = (typeof imgEl === 'string') ? imgEl : (imgEl?.src || imgEl?.url || '');
+    if (!src) throw new Error('Image generator returned an empty result.');
+
+    const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
+    assistantMsg.genImage.loading = false;
+    assistantMsg.genImage.src = src;
+    assistantMsg.versions[0].elapsed = elapsed;
+    assistantMsg.versions[0].content = `Generated image: ${promptText}`;
+    assistantMsg.content = `Generated image: ${promptText}`;
+    toast('Image generated!', 'ok');
+  } catch (err) {
+    const errMsg = typeof err === 'string'
+      ? err
+      : (err?.message || err?.error?.message || (err ? JSON.stringify(err) : 'Image generation failed'));
+    assistantMsg.genImage = null;
+    assistantMsg.error = { message: errMsg, isCorsLike: false };
+  } finally {
+    chat.updatedAt = Date.now();
+    if (!state.tempMode) saveState();
+    renderMessages();
+    renderSidebar();
+    scrollToBottom(true);
+  }
 }
 
 /* ==================== AUTO-DETECT OPENCODE BRIDGE (LOCAL ONLY) ==================== */
