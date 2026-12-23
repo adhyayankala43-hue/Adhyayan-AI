@@ -3759,9 +3759,9 @@ function renderMessages() {
                 : 'Try another image model (like <strong>AI Horde Free</strong> or <strong>FLUX.2 Pro</strong>) or edit your prompt.')}
           </div>
           <div class="msg-error-actions">
-            ${/credits|billing|quota|limit/i.test(m.error.message)
-              ? `<button class="btn sm primary" data-mact="img-horde" data-idx="${idx}">Try Free AI Horde</button>
-                 <button class="btn sm" data-mact="img-perchance" data-idx="${idx}">Open in Perchance</button>`
+            ${/credits|billing|quota|limit|queue|busy|timed out/i.test(m.error.message)
+              ? `<button class="btn sm primary" data-mact="img-perchance" data-idx="${idx}">Open in Perchance</button>
+                 <button class="btn sm" data-mact="img-horde" data-idx="${idx}">Retry AI Horde</button>`
               : `<button class="btn sm primary" data-mact="img-flux" data-idx="${idx}">Try FLUX.2 Pro</button>
                  <button class="btn sm" data-mact="img-horde" data-idx="${idx}">Free AI Horde</button>`}
             <button class="btn sm" data-mact="img-edit" data-idx="${idx}">Edit Prompt</button>
@@ -3791,7 +3791,14 @@ function renderMessages() {
         <div class="gen-img-card">
           <div class="gen-img-wrap">
             ${m.genImage.loading
-              ? `<div class="gen-img-loading"><div class="typing-dots"><span></span><span></span><span></span></div><span>Generating image with ${escHtml(m.genImage.modelLabel || 'Puter AI')}…</span></div>`
+              ? `<div class="gen-img-loading">
+                   <div class="typing-dots"><span></span><span></span><span></span></div>
+                   <div class="gen-img-status">Generating image with ${escHtml(m.genImage.modelLabel || 'Puter AI')}…</div>
+                   <div class="gen-img-actions" style="margin-top:4px">
+                     <button class="btn sm" data-mact="img-cancel" data-idx="${idx}">Cancel</button>
+                     <button class="btn sm" data-mact="img-perchance-live" data-idx="${idx}">Open in Perchance</button>
+                   </div>
+                 </div>`
               : (m.genImage.src
                 ? `<img src="${escHtml(m.genImage.src)}" alt="${escHtml(m.genImage.prompt)}" class="msg-att-img" style="max-width:100%;max-height:none;border:none;border-radius:0" data-zoom="${escHtml(m.genImage.src)}">`
                 : '')}
@@ -4012,6 +4019,21 @@ function bindMessageEvents(root) {
         copyText(m.error.prompt);
         window.open('https://perchance.org/ai-text-to-image-generator', '_blank', 'noopener');
         toast('Prompt copied — paste into Perchance and generate!', 'ok');
+        return;
+      }
+      if (act === 'img-perchance-live' && m.genImage?.prompt) {
+        copyText(m.genImage.prompt);
+        window.open('https://perchance.org/ai-text-to-image-generator', '_blank', 'noopener');
+        toast('Prompt copied — paste into Perchance!', 'ok');
+        return;
+      }
+      if (act === 'img-cancel' && m.genImage) {
+        hordeCancelIds.add(m.id);
+        m.genImage = null;
+        m.error = { message: 'Image generation cancelled.', isCorsLike: false, isImageError: true, prompt: m.content || '', aspect: '1:1' };
+        saveState();
+        renderMessages();
+        toast('Cancelled image generation');
         return;
       }
       if (act === 'img-edit' && m.error?.prompt) {
@@ -5170,7 +5192,9 @@ function openImageGenModal(prefill = '') {
   });
 }
 
-async function generateViaAiHorde(promptText, aspect, onStatus) {
+const hordeCancelIds = new Set();
+
+async function generateViaAiHorde(promptText, aspect, onStatus, msgId) {
   const dims = ({ '16:9': [704, 384], '9:16': [384, 704], '4:3': [640, 448] })[aspect] || [512, 512];
   const headers = {
     'Content-Type': 'application/json',
@@ -5193,8 +5217,10 @@ async function generateViaAiHorde(promptText, aspect, onStatus) {
   const sj = await submit.json();
   if (!sj.id) throw new Error(sj.message || 'AI Horde did not return a job ID');
 
-  for (let i = 0; i < 60; i++) {
-    await sleep(4000);
+  for (let i = 0; i < 45; i++) {
+    if (hordeCancelIds.has(msgId)) throw new Error('Image generation cancelled.');
+    await sleep(3000);
+    if (hordeCancelIds.has(msgId)) throw new Error('Image generation cancelled.');
     const chkRes = await fetch(`https://stablehorde.net/api/v2/generate/check/${sj.id}`);
     if (!chkRes.ok) continue;
     const chk = await chkRes.json();
@@ -5205,11 +5231,15 @@ async function generateViaAiHorde(promptText, aspect, onStatus) {
       if (!img) throw new Error('AI Horde finished without returning an image.');
       return img;
     }
-    const qInfo = chk.queue_position ? ` · queue #${chk.queue_position}` : '';
-    const eta = chk.wait_time ? ` · ~${chk.wait_time}s` : '';
-    onStatus?.(`Generating via AI Horde (free community GPU)${qInfo}${eta}…`);
+    const qInfo = chk.queue_position ? `queue #${chk.queue_position}` : 'queued';
+    const mins = chk.wait_time ? `~${chk.wait_time >= 60 ? Math.round(chk.wait_time / 60) + 'm' : chk.wait_time + 's'}` : '';
+    onStatus?.(`AI Horde free queue (${qInfo}${mins ? ' · ' + mins : ''})`);
+    // Don't leave user stuck forever if anonymous queue is massively backed up
+    if (i >= 2 && chk.wait_time > 300) {
+      throw new Error(`AI Horde free queue is busy (~${Math.round(chk.wait_time / 60)} min wait, position #${chk.queue_position}). Click Open in Perchance for instant free generation, or try Cloudflare Workers AI!`);
+    }
   }
-  throw new Error('AI Horde timed out waiting in queue. Try again later or click Open in Perchance.');
+  throw new Error('AI Horde timed out waiting in queue. Click Open in Perchance for instant free generation.');
 }
 
 async function generateImageInChat(promptText, opts = {}) {
@@ -5250,9 +5280,9 @@ async function generateImageInChat(promptText, opts = {}) {
     let src = '';
     if (opts.model === 'ai-horde') {
       src = await generateViaAiHorde(promptText, opts.aspect_ratio || '1:1', statusText => {
-        const el = document.querySelector(`[data-msg-id="${assistantMsg.id}"] .gen-img-loading span`);
+        const el = document.querySelector(`[data-msg-id="${assistantMsg.id}"] .gen-img-status`);
         if (el) el.textContent = statusText;
-      });
+      }, assistantMsg.id);
     } else {
       if (!window.puter?.ai?.txt2img) {
         throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
