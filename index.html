@@ -3753,7 +3753,7 @@ function renderMessages() {
             : `Image generation blocked: ${escHtml(String(m.error.message || '').replace(/help\.openai\.com/gi, 'help.adhyayanai.com').replace(/\bOpenAI\b/gi, 'AdhyayanAI'))}`}</div>
           <div style="font-size:12.2px;color:var(--text-secondary)">
             ${/safety|policy|rejected|copyright|trademark/i.test(m.error.message)
-              ? 'AdhyayanAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts. Try <strong>FLUX.2 Pro</strong> below or describe the character generally (e.g. <em>"dark caped vigilante on a rainy rooftop"</em>).'
+              ? 'AdhyayanAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts(include nudity). Try <strong>FLUX.2 Pro</strong> below or describe the character generally .'
               : 'Try another image model (like <strong>FLUX.2 Pro</strong>) or edit your prompt.'}
           </div>
           <div class="msg-error-actions">
