@@ -2960,31 +2960,58 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
       .filter(m => m.content.length > 0);
     if (!cleanMsgs.length && !attachedImgs.length) throw new Error('Please type a message or attach an image first.');
     const puterModel = mapModelToPuter(model?.id);
-    const opts = { stream: true };
-    if (puterModel && !attachedImgs.length) opts.model = puterModel;
 
-    // Build Puter call: use documented (prompt, imageOrArray, opts) signature when images are attached
-    const invokePuter = (callOpts) => {
+    // Build Puter call: explicitly pass vision-capable model & multimodal content array when images are attached
+    const tryPuterModels = async () => {
       if (attachedImgs.length) {
         const sysMsg = cleanMsgs.find(m => m.role === 'system')?.content || '';
         const userText = cleanMsgs.filter(m => m.role === 'user').slice(-1)[0]?.content || 'Describe this image.';
         const prompt = sysMsg ? `${sysMsg}\n\n${userText}` : userText;
-        return window.puter.ai.chat(prompt, attachedImgs.length === 1 ? attachedImgs[0] : attachedImgs, callOpts);
+        const visionMsgs = [
+          ...(sysMsg ? [{ role: 'system', content: sysMsg }] : []),
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: userText },
+              ...attachedImgs.map(url => ({ type: 'image_url', image_url: { url } }))
+            ]
+          }
+        ];
+        toast(`Sending ${attachedImgs.length} image${attachedImgs.length > 1 ? 's' : ''} via Puter Vision…`);
+        const visionCandidates = ['gpt-4o-mini', 'openai/gpt-4o-mini', ''];
+        let lastErr = null;
+        for (const vm of visionCandidates) {
+          const vOpts = vm ? { model: vm, stream: true } : { stream: true };
+          try {
+            return await window.puter.ai.chat(visionMsgs, vOpts);
+          } catch (e1) {
+            lastErr = e1;
+            try {
+              return await window.puter.ai.chat(prompt, attachedImgs.length === 1 ? attachedImgs[0] : attachedImgs, vOpts);
+            } catch (e2) {
+              lastErr = e2;
+              const msg = String(e2?.message || e2?.error?.message || e2 || '');
+              if (!/model|alias|not found|invalid|unsupported|vision/i.test(msg)) throw e2;
+            }
+          }
+        }
+        throw lastErr;
       }
-      return window.puter.ai.chat(cleanMsgs, callOpts);
-    };
 
-    let resp;
-    try {
-      resp = await invokePuter(opts);
-    } catch (firstErr) {
-      const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
-      if (opts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
-        resp = await invokePuter({ stream: true });
-      } else {
+      const opts = { stream: true };
+      if (puterModel) opts.model = puterModel;
+      try {
+        return await window.puter.ai.chat(cleanMsgs, opts);
+      } catch (firstErr) {
+        const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
+        if (opts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
+          return await window.puter.ai.chat(cleanMsgs, { stream: true });
+        }
         throw firstErr;
       }
-    }
+    };
+
+    const resp = await tryPuterModels();
     let acc = '';
     if (resp && typeof resp[Symbol.asyncIterator] === 'function') {
       for await (const part of resp) {
