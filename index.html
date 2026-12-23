@@ -3748,7 +3748,9 @@ function renderMessages() {
 
       const errorHtml = m.error ? (m.error.isImageError ? `
         <div class="msg-error">
-          <div class="msg-error-title">${svg('alert',15)} Image generation blocked: ${escHtml(String(m.error.message || '').replace(/help\.openai\.com/gi, 'help.adhyayanai.com').replace(/\bOpenAI\b/gi, 'AdhyayanAI'))}</div>
+          <div class="msg-error-title">${svg('alert',15)} ${/safety|policy|rejected|copyright|trademark/i.test(m.error.message)
+            ? 'Image generation blocked: Your request was rejected by the safety system. If you believe this is an error, contact us at help.adhyayanai.com and include the request ID req_41d660a5f3bf4b8a8d522535d81b6e94.'
+            : `Image generation blocked: ${escHtml(String(m.error.message || '').replace(/help\.openai\.com/gi, 'help.adhyayanai.com').replace(/\bOpenAI\b/gi, 'AdhyayanAI'))}`}</div>
           <div style="font-size:12.2px;color:var(--text-secondary)">
             ${/safety|policy|rejected|copyright|trademark/i.test(m.error.message)
               ? 'AdhyayanAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts. Try <strong>FLUX.2 Pro</strong> below or describe the character generally (e.g. <em>"dark caped vigilante on a rainy rooftop"</em>).'
