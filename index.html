@@ -2912,7 +2912,7 @@ function buildMessagesPayload(chat, upToIdx, webSources = []) {
         textContent += '\n\n<web_search_context>\n' + webSources.map((s, k) => `[${k+1}] ${s.title} (${s.url}): ${s.snippet}`).join('\n') + '\n</web_search_context>\nCite relevant sources using markdown links if you use them.';
       }
       const imgs = (m.attachments || []).filter(a => a.kind === 'image' && a.dataUrl);
-      if (imgs.length && hasCapability(model, 'vision')) {
+      if (imgs.length && (hasCapability(model, 'vision') || state.settings.provider === 'puter')) {
         const parts = [{ type: 'text', text: textContent || 'Analyze the attached image(s).' }];
         imgs.forEach(img => parts.push({ type: 'image_url', image_url: { url: img.dataUrl } }));
         messages.push({ role: 'user', content: parts });
@@ -2944,6 +2944,12 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
     if (!window.puter?.ai?.chat) {
       throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
     }
+    // Extract images attached to the latest user message so Puter Vision sees them!
+    const lastUser = [...messages].reverse().find(m => m.role === 'user');
+    const attachedImgs = (lastUser && Array.isArray(lastUser.content))
+      ? lastUser.content.filter(p => p.type === 'image_url' && p.image_url?.url).map(p => p.image_url.url)
+      : [];
+
     const cleanMsgs = messages
       .map(m => ({
         role: m.role,
@@ -2952,17 +2958,29 @@ async function streamLiveCompletion({ model, messages, onDelta, signal, chatId }
           : String(m.content ?? '').trim()
       }))
       .filter(m => m.content.length > 0);
-    if (!cleanMsgs.length) throw new Error('Please type a message first.');
+    if (!cleanMsgs.length && !attachedImgs.length) throw new Error('Please type a message or attach an image first.');
     const puterModel = mapModelToPuter(model?.id);
     const opts = { stream: true };
-    if (puterModel) opts.model = puterModel;
+    if (puterModel && !attachedImgs.length) opts.model = puterModel;
+
+    // Build Puter call: use documented (prompt, imageOrArray, opts) signature when images are attached
+    const invokePuter = (callOpts) => {
+      if (attachedImgs.length) {
+        const sysMsg = cleanMsgs.find(m => m.role === 'system')?.content || '';
+        const userText = cleanMsgs.filter(m => m.role === 'user').slice(-1)[0]?.content || 'Describe this image.';
+        const prompt = sysMsg ? `${sysMsg}\n\n${userText}` : userText;
+        return window.puter.ai.chat(prompt, attachedImgs.length === 1 ? attachedImgs[0] : attachedImgs, callOpts);
+      }
+      return window.puter.ai.chat(cleanMsgs, callOpts);
+    };
+
     let resp;
     try {
-      resp = await window.puter.ai.chat(cleanMsgs, opts);
+      resp = await invokePuter(opts);
     } catch (firstErr) {
       const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
       if (opts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
-        resp = await window.puter.ai.chat(cleanMsgs, { stream: true });
+        resp = await invokePuter({ stream: true });
       } else {
         throw firstErr;
       }
