@@ -14,12 +14,15 @@
  */
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const HTML_FILE = fs.existsSync(path.join(__dirname, 'index.html')) ? path.join(__dirname, 'index.html') : path.join(__dirname, 'ZenAI-Studio.html');
+const HTML_FILE = fs.existsSync(path.join(__dirname, 'index.html'))
+  ? path.join(__dirname, 'index.html')
+  : path.join(__dirname, 'ZenAI-Studio.html');
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT || 8787);
 const IS_WIN = process.platform === 'win32';
@@ -127,9 +130,34 @@ function handleChat(req, res) {
     const prompt = buildTurnPrompt(body.messages, !!ocSessionId);
     const stream = body.stream !== false;
 
+    // Extract image data URLs from the latest user message and pass via --file
+    const tempFiles = [];
+    const lastUser = [...(body.messages || [])].reverse().find(m => m.role === 'user');
+    if (lastUser && Array.isArray(lastUser.content)) {
+      for (const part of lastUser.content) {
+        if (part?.type !== 'image_url') continue;
+        const url = typeof part.image_url === 'string' ? part.image_url : part.image_url?.url;
+        if (!url || !url.startsWith('data:image/')) continue;
+        const m = url.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+        if (!m) continue;
+        const rawExt = m[1].toLowerCase().replace('jpeg', 'jpg').replace(/[^a-z0-9]/g, '') || 'png';
+        const tmpPath = path.join(os.tmpdir(), `adhyayan_img_${Date.now()}_${tempFiles.length}.${rawExt}`);
+        try {
+          fs.writeFileSync(tmpPath, Buffer.from(m[2], 'base64'));
+          tempFiles.push(tmpPath);
+        } catch {}
+      }
+    }
+    const removeTempFiles = () => {
+      for (const f of tempFiles) {
+        try { fs.unlinkSync(f); } catch {}
+      }
+    };
+
     const args = ['run', '--model', `opencode/${rawModel}`, '--format', 'json', '--archived'];
     if (wantThinking) args.push('--thinking');
     if (ocSessionId) args.push('--session', ocSessionId);
+    for (const f of tempFiles) args.push('--file', f);
 
     const t0 = Date.now();
     const child = spawn(OC_BIN.cmd, args, {
@@ -151,6 +179,7 @@ function handleChat(req, res) {
     const cleanup = () => {
       closed = true;
       try { child.kill(); } catch {}
+      removeTempFiles();
     };
     res.on('close', () => { if (!res.writableEnded) cleanup(); });
 
@@ -200,12 +229,14 @@ function handleChat(req, res) {
     child.stderr.on('data', d => { errText += d.toString('utf8'); });
 
     child.on('error', err => {
+      removeTempFiles();
       if (res.writableEnded) return;
       res.writeHead(500, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: `Failed to start opencode CLI: ${err.message}` } }));
     });
 
     child.on('close', code => {
+      removeTempFiles();
       if (closed || res.writableEnded) return;
       if (buf.trim().startsWith('{')) {
         try {
