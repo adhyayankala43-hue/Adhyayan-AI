@@ -3753,11 +3753,17 @@ function renderMessages() {
             : `Image generation blocked: ${escHtml(String(m.error.message || '').replace(/help\.openai\.com/gi, 'help.adhyayanai.com').replace(/\bOpenAI\b/gi, 'AdhyayanAI'))}`}</div>
           <div style="font-size:12.2px;color:var(--text-secondary)">
             ${/safety|policy|rejected|copyright|trademark/i.test(m.error.message)
-              ? 'AdhyayanAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts(include nudity). Try <strong>FLUX.2 Pro</strong> below or describe the character generally .'
-              : 'Try another image model (like <strong>FLUX.2 Pro</strong>) or edit your prompt.'}
+              ? 'AdhyayanAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts. Try <strong>FLUX.2 Pro</strong> below or describe the character generally (e.g. <em>"dark caped vigilante on a rainy rooftop"</em>).'
+              : (/credits|billing|quota|limit/i.test(m.error.message)
+                ? 'Your Puter account has run out of image credits. Try <strong>AI Horde (Free, No Credits)</strong> below (uses community GPUs, may queue), or click <strong>Open in Perchance</strong> to copy your prompt and generate free in a new tab.'
+                : 'Try another image model (like <strong>AI Horde Free</strong> or <strong>FLUX.2 Pro</strong>) or edit your prompt.')}
           </div>
           <div class="msg-error-actions">
-            <button class="btn sm primary" data-mact="img-flux" data-idx="${idx}">Try FLUX.2 Pro</button>
+            ${/credits|billing|quota|limit/i.test(m.error.message)
+              ? `<button class="btn sm primary" data-mact="img-horde" data-idx="${idx}">Try Free AI Horde</button>
+                 <button class="btn sm" data-mact="img-perchance" data-idx="${idx}">Open in Perchance</button>`
+              : `<button class="btn sm primary" data-mact="img-flux" data-idx="${idx}">Try FLUX.2 Pro</button>
+                 <button class="btn sm" data-mact="img-horde" data-idx="${idx}">Free AI Horde</button>`}
             <button class="btn sm" data-mact="img-edit" data-idx="${idx}">Edit Prompt</button>
           </div>
         </div>` : `
@@ -3996,6 +4002,16 @@ function bindMessageEvents(root) {
       }
       if (act === 'img-flux' && m.error?.prompt) {
         generateImageInChat(m.error.prompt, { aspect_ratio: m.error.aspect || '1:1', model: 'black-forest-labs/FLUX.2-pro' });
+        return;
+      }
+      if (act === 'img-horde' && m.error?.prompt) {
+        generateImageInChat(m.error.prompt, { aspect_ratio: m.error.aspect || '1:1', model: 'ai-horde' });
+        return;
+      }
+      if (act === 'img-perchance' && m.error?.prompt) {
+        copyText(m.error.prompt);
+        window.open('https://perchance.org/ai-text-to-image-generator', '_blank', 'noopener');
+        toast('Prompt copied — paste into Perchance and generate!', 'ok');
         return;
       }
       if (act === 'img-edit' && m.error?.prompt) {
@@ -5058,12 +5074,13 @@ function updateSlashMenu() {
   }));
 }
 
-/* ==================== AI IMAGE GENERATION (PUTER TXT2IMG) ==================== */
+/* ==================== AI IMAGE GENERATION (PUTER + FREE AI HORDE) ==================== */
 const IMAGE_MODELS = [
-  { id: '', label: 'Auto Default (Recommended)' },
-  { id: 'gpt-image-2.6-flare', label: 'GPT Image (gpt-image-2.6-flare)' },
-  { id: 'black-forest-labs/FLUX.2-pro', label: 'FLUX.2 Pro' },
-  { id: 'stabilityai/stable-diffusion-3.5-large', label: 'Stable Diffusion 3.5' }
+  { id: '', label: 'Auto Default (Puter · Recommended)' },
+  { id: 'ai-horde', label: 'AI Horde (Free · No Credits · Queue)' },
+  { id: 'gpt-image-2.6-flare', label: 'GPT Image (Puter)' },
+  { id: 'black-forest-labs/FLUX.2-pro', label: 'FLUX.2 Pro (Puter)' },
+  { id: 'stabilityai/stable-diffusion-3.5-large', label: 'Stable Diffusion 3.5 (Puter)' }
 ];
 const IMAGE_STYLES = [
   { label: 'Photorealistic', suffix: ', photorealistic, sharp focus, cinematic natural lighting, 8k detail' },
@@ -5109,9 +5126,10 @@ function openImageGenModal(prefill = '') {
           </select>
         </div>
       </div>
-      <div class="hint">Powered by <strong>Puter.js</strong> (<code>puter.ai.txt2img</code>) — works on GitHub Pages, Netlify, phones, and PCs with zero API key. First use prompts a quick one-time free Puter sign-in. Tip: type <code>/image your prompt</code> directly in chat!</div>
+      <div class="hint"><strong>Puter.js</strong> gives fast high-quality images using your Puter credits. Out of credits? Pick <strong>AI Horde (Free · No Credits)</strong> (community GPUs, brings the image straight back into chat) or click <strong>Open in Perchance</strong> to copy your prompt and generate manually in a new tab.</div>
     </div>
     <div class="modal-foot">
+      <button class="btn" id="btnOpenPerchance">${svg('globe', 14)} Open in Perchance</button>
       <button class="btn" data-close>Cancel</button>
       <button class="btn primary" id="btnStartImgGen">${svg('sparkles', 14)} Generate Image</button>
     </div>
@@ -5132,6 +5150,13 @@ function openImageGenModal(prefill = '') {
   });
 
   $('#imgGenPrompt')?.focus();
+  $('#btnOpenPerchance')?.addEventListener('click', () => {
+    const basePrompt = $('#imgGenPrompt').value.trim();
+    const fullPrompt = basePrompt + selectedStyle;
+    if (fullPrompt) copyText(fullPrompt);
+    window.open('https://perchance.org/ai-text-to-image-generator', '_blank', 'noopener');
+    toast(fullPrompt ? 'Prompt copied — paste it into Perchance!' : 'Opened Perchance in a new tab', 'ok');
+  });
   $('#btnStartImgGen')?.addEventListener('click', () => {
     const basePrompt = $('#imgGenPrompt').value.trim();
     if (!basePrompt) { toast('Please describe the image first', 'err'); return; }
@@ -5143,6 +5168,48 @@ function openImageGenModal(prefill = '') {
     autoResizeInput();
     generateImageInChat(fullPrompt, { aspect_ratio: aspect, model });
   });
+}
+
+async function generateViaAiHorde(promptText, aspect, onStatus) {
+  const dims = ({ '16:9': [704, 384], '9:16': [384, 704], '4:3': [640, 448] })[aspect] || [512, 512];
+  const headers = {
+    'Content-Type': 'application/json',
+    'apikey': '0000000000',
+    'Client-Agent': 'AdhyayanAI:1.0:github.com/adhyayankala43-hue/Adhyayan-AI'
+  };
+  const submit = await fetch('https://stablehorde.net/api/v2/generate/async', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      prompt: promptText,
+      params: { width: dims[0], height: dims[1], steps: 20, cfg_scale: 7, n: 1 },
+      nsfw: false,
+      censor_nsfw: true,
+      shared: true,
+      r2: true
+    })
+  });
+  if (!submit.ok) throw new Error(`AI Horde submit failed (HTTP ${submit.status})`);
+  const sj = await submit.json();
+  if (!sj.id) throw new Error(sj.message || 'AI Horde did not return a job ID');
+
+  for (let i = 0; i < 60; i++) {
+    await sleep(4000);
+    const chkRes = await fetch(`https://stablehorde.net/api/v2/generate/check/${sj.id}`);
+    if (!chkRes.ok) continue;
+    const chk = await chkRes.json();
+    if (chk.faulted) throw new Error('AI Horde worker faulted while generating. Please retry.');
+    if (chk.done) {
+      const st = await fetch(`https://stablehorde.net/api/v2/generate/status/${sj.id}`).then(r => r.json());
+      const img = st.generations?.[0]?.img;
+      if (!img) throw new Error('AI Horde finished without returning an image.');
+      return img;
+    }
+    const qInfo = chk.queue_position ? ` · queue #${chk.queue_position}` : '';
+    const eta = chk.wait_time ? ` · ~${chk.wait_time}s` : '';
+    onStatus?.(`Generating via AI Horde (free community GPU)${qInfo}${eta}…`);
+  }
+  throw new Error('AI Horde timed out waiting in queue. Try again later or click Open in Perchance.');
 }
 
 async function generateImageInChat(promptText, opts = {}) {
@@ -5180,27 +5247,35 @@ async function generateImageInChat(promptText, opts = {}) {
 
   const t0 = performance.now();
   try {
-    if (!window.puter?.ai?.txt2img) {
-      throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
-    }
-    const callOpts = {};
-    if (opts.model) callOpts.model = opts.model;
-    if (opts.aspect_ratio) callOpts.aspect_ratio = opts.aspect_ratio;
-
-    let imgEl;
-    try {
-      imgEl = await window.puter.ai.txt2img(promptText, Object.keys(callOpts).length ? callOpts : undefined);
-    } catch (firstErr) {
-      const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
-      if (callOpts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
-        const fallbackOpts = opts.aspect_ratio ? { aspect_ratio: opts.aspect_ratio } : undefined;
-        imgEl = await window.puter.ai.txt2img(promptText, fallbackOpts);
-      } else {
-        throw firstErr;
+    let src = '';
+    if (opts.model === 'ai-horde') {
+      src = await generateViaAiHorde(promptText, opts.aspect_ratio || '1:1', statusText => {
+        const el = document.querySelector(`[data-msg-id="${assistantMsg.id}"] .gen-img-loading span`);
+        if (el) el.textContent = statusText;
+      });
+    } else {
+      if (!window.puter?.ai?.txt2img) {
+        throw new Error('Puter Cloud SDK is still loading or blocked by an ad-blocker. Wait a moment and retry, or disable ad-block for js.puter.com.');
       }
-    }
+      const callOpts = {};
+      if (opts.model) callOpts.model = opts.model;
+      if (opts.aspect_ratio) callOpts.aspect_ratio = opts.aspect_ratio;
 
-    const src = (typeof imgEl === 'string') ? imgEl : (imgEl?.src || imgEl?.url || '');
+      let imgEl;
+      try {
+        imgEl = await window.puter.ai.txt2img(promptText, Object.keys(callOpts).length ? callOpts : undefined);
+      } catch (firstErr) {
+        const msg = String(firstErr?.message || firstErr?.error?.message || firstErr || '');
+        if (callOpts.model && /model|alias|not found|invalid|unsupported/i.test(msg)) {
+          const fallbackOpts = opts.aspect_ratio ? { aspect_ratio: opts.aspect_ratio } : undefined;
+          imgEl = await window.puter.ai.txt2img(promptText, fallbackOpts);
+        } else {
+          throw firstErr;
+        }
+      }
+
+      src = (typeof imgEl === 'string') ? imgEl : (imgEl?.src || imgEl?.url || '');
+    }
     if (!src) throw new Error('Image generator returned an empty result.');
 
     const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
