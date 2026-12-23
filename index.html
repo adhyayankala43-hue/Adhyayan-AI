@@ -3746,7 +3746,19 @@ function renderMessages() {
         ? `<div class="sources-strip">${ver.sources.map((s, k) => `<a class="source-chip" href="${escHtml(s.url)}" target="_blank" rel="noopener">${svg('globe',11)} ${k+1}. ${escHtml(s.title)}</a>`).join('')}</div>`
         : '';
 
-      const errorHtml = m.error ? `
+      const errorHtml = m.error ? (m.error.isImageError ? `
+        <div class="msg-error">
+          <div class="msg-error-title">${svg('alert',15)} Image generation blocked: ${escHtml(m.error.message)}</div>
+          <div style="font-size:12.2px;color:var(--text-secondary)">
+            ${/safety|policy|rejected|copyright|trademark/i.test(m.error.message)
+              ? 'OpenAI’s default image model blocks copyrighted characters (like named superheroes) and certain sensitive prompts. Try <strong>FLUX.2 Pro</strong> below or describe the character generally (e.g. <em>"dark caped vigilante on a rainy rooftop"</em>).'
+              : 'Try another image model (like <strong>FLUX.2 Pro</strong>) or edit your prompt.'}
+          </div>
+          <div class="msg-error-actions">
+            <button class="btn sm primary" data-mact="img-flux" data-idx="${idx}">Try FLUX.2 Pro</button>
+            <button class="btn sm" data-mact="img-edit" data-idx="${idx}">Edit Prompt</button>
+          </div>
+        </div>` : `
         <div class="msg-error">
           <div class="msg-error-title">${svg('alert',15)} Request failed: ${escHtml(m.error.message)}</div>
           <div style="font-size:12.2px;color:var(--text-secondary)">
@@ -3765,7 +3777,7 @@ function renderMessages() {
             <button class="btn sm" data-mact="use-instant">Instant Free AI</button>
             <button class="btn sm" data-mact="regen" data-idx="${idx}">Retry</button>
           </div>
-        </div>` : '';
+        </div>`) : '';
 
       const genImgHtml = m.genImage ? `
         <div class="gen-img-card">
@@ -3978,6 +3990,14 @@ function bindMessageEvents(root) {
       }
       if (act === 'regen-img' && m.genImage) {
         generateImageInChat(m.genImage.prompt, { aspect_ratio: m.genImage.aspect || '1:1', model: m.genImage.model || '' });
+        return;
+      }
+      if (act === 'img-flux' && m.error?.prompt) {
+        generateImageInChat(m.error.prompt, { aspect_ratio: m.error.aspect || '1:1', model: 'black-forest-labs/FLUX.2-pro' });
+        return;
+      }
+      if (act === 'img-edit' && m.error?.prompt) {
+        openImageGenModal(m.error.prompt);
         return;
       }
 
@@ -5193,7 +5213,13 @@ async function generateImageInChat(promptText, opts = {}) {
       ? err
       : (err?.message || err?.error?.message || (err ? JSON.stringify(err) : 'Image generation failed'));
     assistantMsg.genImage = null;
-    assistantMsg.error = { message: errMsg, isCorsLike: false };
+    assistantMsg.error = {
+      message: errMsg,
+      isCorsLike: false,
+      isImageError: true,
+      prompt: promptText,
+      aspect: opts.aspect_ratio || '1:1'
+    };
   } finally {
     chat.updatedAt = Date.now();
     if (!state.tempMode) saveState();
